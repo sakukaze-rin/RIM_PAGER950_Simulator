@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>RIM Pager Retro Terminal</title>
+    <!-- 引入 VT323 字体，模拟点阵显示效果 -->
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+    <!-- 引入 Tailwind CSS 用于快速布局 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自定义样式补充 */
+        body {
+            background-color: #2a2a2a;
+            background-image: 
+                linear-gradient(rgba(0, 0, 0, 0.5) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 0, 0, 0.5) 1px, transparent 1px);
+            background-size: 20px 20px;
+            font-family: 'VT323', monospace;
+            overflow: hidden; /* 防止页面本身滚动 */
+            touch-action: none; /* 防止移动端下拉刷新干扰 */
+            /* 保持页面内容居中，并在键盘弹出时尽量适应 */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+        }
+
+        /* Pager 容器 */
+        .pager-container {
+            position: relative;
+            width: 100%;
+            max-width: 700px; /* 限制最大宽度，保持像素感 */
+            user-select: none;
+            -webkit-user-drag: none;
+            /* 确保点击容器能触发输入框聚焦 */
+            cursor: text; 
+        }
+
+        /* 背景图片 */
+        .pager-bg {
+            width: 100%;
+            height: auto;
+            display: block;
+            image-rendering: pixelated; /* 保持像素图的锐利边缘 */
+            pointer-events: none; 
+        }
+
+        /* 屏幕区域 */
+        .screen-overlay {
+            position: absolute;
+            /* 以下百分比是根据 RIM Pager 图片估算的屏幕位置 */
+            top: 11%;     /* 垂直位置：数值越大越靠下 */
+            left: 11.5%;  /* 水平位置：数值越大越靠右 */
+            width: 71.5%; /* 宽度占比 */
+            height: 32.5%;  /* 高度占比 */
+            
+            background-color: #8FA388; /* 默认的 LCD 灰绿色 */
+            color: #1a1a1a; /* 默认文字颜色 */
+            padding: 8px 10px;
+            overflow: hidden; /* 隐藏溢出内容 */
+            
+            /* 像素网格效果，模拟 LCD 像素点 */
+            background-image: 
+                linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px);
+            background-size: 3px 3px;
+            
+            transition: background-color 0.3s, box-shadow 0.3s, color 0.3s;
+            border-radius: 4px;
+            
+            /* 内部文字排版 */
+            font-size: clamp(16px, 2.5vw, 28px); /* 响应式字体大小 */
+            line-height: 1.1;
+            text-transform: uppercase; /* 寻呼机通常是大写 */
+            white-space: pre-wrap; /* 保留空格和换行 */
+            word-break: break-all;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            pointer-events: none; /* 让点击穿透到下面的容器以便触发focus */
+        }
+
+        /* 内部滚动容器 */
+        .screen-content {
+            width: 100%;
+            /* 这里的 transform translateY 将由 JS 控制用于滚动 */
+        }
+
+        /* 光标闪烁动画 */
+        .cursor {
+            display: inline-block;
+            width: 0.6em;
+            height: 1em;
+            background-color: currentColor;
+            vertical-align: bottom;
+            animation: blink 1s step-end infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+
+        /* 滚轮触控区域 (屏幕扩展至右侧滚轮) */
+        .scroll-wheel-hitbox {
+            position: absolute;
+            top: 11.5%;
+            right: 3.5%;
+            width: 86%;
+            height: 32%;
+            cursor: ns-resize; /* 提示用户可以上下滚动 */
+            z-index: 20;
+            opacity: 0; /* 隐形 */
+        }
+        
+        .scroll-wheel-hitbox:active {
+            background-color: rgba(255, 255, 255, 0.1);
+        }
+
+        /* 背光开启状态 */
+        .backlight-active {
+            background-color: #fac667 !important;
+            color: #000 !important;
+            box-shadow: inset 0 0 20px rgba(250, 198, 103, 0.5), 0 0 15px rgba(250, 198, 103, 0.3);
+            text-shadow: 0 0 2px rgba(250, 198, 103, 0.8);
+        }
+
+        /* 底部控制栏样式 */
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 20px;
+            font-family: 'Courier New', Courier, monospace;
+            z-index: 30; /* 确保按钮在最上层 */
+        }
+
+        /* 复古开关样式 */
+        .retro-btn {
+            background: #444;
+            border: 2px solid #111;
+            border-top-color: #666;
+            border-left-color: #666;
+            color: #ddd;
+            padding: 5px 15px;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 2px 2px 0 #000;
+            font-size: 1rem;
+        }
+        .retro-btn:active {
+            transform: translate(2px, 2px);
+            box-shadow: none;
+            border-top-color: #111;
+            border-left-color: #111;
+        }
+        
+        .retro-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: #eee;
+            cursor: pointer;
+            user-select: none;
+        }
+        
+        /* 自定义 Checkbox */
+        .toggle-input {
+            appearance: none;
+            width: 40px;
+            height: 20px;
+            background: #333;
+            border: 2px solid #111;
+            position: relative;
+            cursor: pointer;
+        }
+        .toggle-input::after {
+            content: '';
+            position: absolute;
+            left: 2px;
+            top: 2px;
+            width: 12px;
+            height: 12px;
+            background: #666;
+            transition: left 0.2s;
+        }
+        .toggle-input:checked {
+            background: #fac667;
+        }
+        .toggle-input:checked::after {
+            left: 22px;
+            background: #fff;
+        }
+
+        /* 移动端提示 */
+        .mobile-hint {
+            position: absolute;
+            bottom: 10px;
+            left: 0; 
+            width: 100%;
+            text-align: center;
+            color: #666;
+            font-size: 12px;
+            pointer-events: none;
+        }
+
+        /* 关键：隐藏的输入框，用于唤起移动端键盘 */
+        #virtualKeyboardInput {
+            position: fixed; /* 使用fixed防止聚焦时页面乱跳 */
+            top: 0;
+            left: 0;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            border: none;
+            padding: 0;
+            background: transparent;
+            z-index: -1;
+            font-size: 16px; /* 防止iOS缩放 */
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 隐藏的输入框，作为所有输入的真实来源 -->
+    <textarea id="virtualKeyboardInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+
+    <!-- 主 Pager 区域 -->
+    <div class="pager-container" id="pagerArea">
+        <!-- RIM Pager 图片 -->
+        <img src="Gemini_Generated_Image_8s7vuk8s7vuk8s7v.png" alt="RIM Pager" class="pager-bg">
+        
+        <!-- 屏幕显示层 -->
+        <div class="screen-overlay" id="screen">
+            <div class="screen-content" id="screenContent">
+                <span id="textOutput"></span><span class="cursor">_</span>
+            </div>
+        </div>
+
+        <!-- 滚轮交互热区 -->
+        <div class="scroll-wheel-hitbox" id="scrollTrigger" title="Scroll here"></div>
+    </div>
+
+    <!-- 底部控制台 -->
+    <div class="controls">
+        <button class="retro-btn" id="clsBtn">CLS (清除)</button>
+        
+        <label class="retro-toggle">
+            <span>BACKLIGHT</span>
+            <input type="checkbox" class="toggle-input" id="backlightToggle">
+        </label>
+    </div>
+
+    <div class="mobile-hint">
+        点击Pager的按键即可启用输入 | 使用鼠标滚轮或Pager的右侧滑轮滚动
+        <br>使用Gemini3.0制作
+    </div>
+
+    <script>
+        // 元素获取
+        const textOutput = document.getElementById('textOutput');
+        const screenContent = document.getElementById('screenContent');
+        const screenEl = document.getElementById('screen');
+        const clsBtn = document.getElementById('clsBtn');
+        const backlightToggle = document.getElementById('backlightToggle');
+        const scrollTrigger = document.getElementById('scrollTrigger');
+        const virtualInput = document.getElementById('virtualKeyboardInput');
+
+        // 状态变量
+        let scrollY = 0;
+        
+        // 初始化内容
+        // 将内容直接设置在 textarea 中，作为单一数据源
+        const initialText = "READY...\nTYPE TO START.";
+        virtualInput.value = initialText;
+
+        // 初始化显示
+        updateDisplay();
+
+        // 1. 输入逻辑 - 使用 textarea 的 input 事件兼容移动端
+        virtualInput.addEventListener('input', (e) => {
+            updateDisplay();
+            autoScrollToBottom();
+        });
+
+        // 聚焦逻辑：点击页面的大部分区域都会聚焦隐藏的 textarea
+        document.addEventListener('click', (e) => {
+            // 如果点击的是按钮或控制开关，不强制聚焦，避免干扰操作
+            if (e.target.closest('.controls') || e.target.closest('.scroll-wheel-hitbox')) {
+                return;
+            }
+            
+            virtualInput.focus();
+            
+            // 聚焦时将光标移动到最后，防止用户在中间输入（模拟终端追加模式）
+            // 当然用户如果想移动光标修改也可以，但这更符合复古感
+            /* const len = virtualInput.value.length;
+            virtualInput.setSelectionRange(len, len);
+            */
+        });
+
+        // 2. 渲染逻辑
+        function updateDisplay() {
+            // 从隐藏输入框获取值并显示
+            textOutput.textContent = virtualInput.value;
+        }
+
+        function autoScrollToBottom() {
+            setTimeout(() => {
+                const containerHeight = screenEl.clientHeight;
+                const contentHeight = screenContent.scrollHeight;
+                
+                if (contentHeight > containerHeight) {
+                    scrollY = containerHeight - contentHeight;
+                    applyScroll();
+                }
+            }, 10);
+        }
+
+        // 3. 滚动逻辑 (滚轮)
+        function handleScroll(deltaY) {
+            const containerHeight = screenEl.clientHeight;
+            const contentHeight = screenContent.scrollHeight;
+            
+            // 只有内容比屏幕高时才允许滚动
+            if (contentHeight <= containerHeight) {
+                scrollY = 0;
+                applyScroll();
+                return;
+            }
+
+            const scrollSpeed = 15;
+            // 滚轮向下 (deltaY > 0) -> 内容向上移 (scrollY 变负)
+            if (deltaY > 0) {
+                scrollY -= scrollSpeed;
+            } else {
+                scrollY += scrollSpeed;
+            }
+
+            // 边界限制
+            if (scrollY > 0) scrollY = 0;
+            const minScroll = containerHeight - contentHeight;
+            if (scrollY < minScroll) scrollY = minScroll;
+
+            applyScroll();
+        }
+
+        function applyScroll() {
+            screenContent.style.transform = `translateY(${scrollY}px)`;
+        }
+
+        // 监听滚轮事件
+        [screenEl, scrollTrigger].forEach(el => {
+            el.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                handleScroll(e.deltaY);
+            }, { passive: false });
+        });
+
+        // 4. 触摸滑动逻辑
+        let touchStartY = 0;
+        
+        function handleTouchStart(e) {
+            touchStartY = e.touches[0].clientY;
+        }
+        
+        function handleTouchMove(e) {
+            // 如果是在滚轮区域滑动，阻止默认行为（防止整个页面滚动）
+            if (e.target === scrollTrigger || screenEl.contains(e.target)) {
+                e.preventDefault();
+            }
+            const touchCurrentY = e.touches[0].clientY;
+            const diff = touchStartY - touchCurrentY;
+            
+            handleScroll(diff * 2);
+            touchStartY = touchCurrentY;
+        }
+
+        // 绑定触摸事件
+        scrollTrigger.addEventListener('touchstart', handleTouchStart, {passive: false});
+        scrollTrigger.addEventListener('touchmove', handleTouchMove, {passive: false});
+        // 允许在屏幕上滑动查看历史消息
+        screenEl.addEventListener('touchstart', handleTouchStart, {passive: false});
+        screenEl.addEventListener('touchmove', handleTouchMove, {passive: false});
+
+        // 5. 功能按钮逻辑
+        // 清屏
+        clsBtn.addEventListener('click', () => {
+            virtualInput.value = ""; // 清空输入框
+            scrollY = 0;
+            updateDisplay();
+            applyScroll();
+            virtualInput.focus(); // 清屏后保持键盘开启
+        });
+
+        // 背光开关
+        backlightToggle.addEventListener('change', (e) => {
+            if (e.target.checked) {
+                screenEl.classList.add('backlight-active');
+            } else {
+                screenEl.classList.remove('backlight-active');
+            }
+        });
+
+        // 页面加载完成后尝试聚焦（部分浏览器允许）
+        window.addEventListener('load', () => {
+            // 提示：大多数移动浏览器不允许自动聚焦，必须用户点击
+        });
+
+    </script>
+</body>
+</html>
